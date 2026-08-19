@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Acme Robotics — Command Queue</title>
+  <style>
+    :root {
+      --bg: #0f1117;
+      --surface: #1a1d27;
+      --border: #2c2f3e;
+      --text: #e2e4ed;
+      --muted: #7a7f96;
+      --accent: #5b8dee;
+      --green: #3ecf8e;
+      --yellow: #f6c90e;
+      --red: #f45c5c;
+      --purple: #a78bfa;
+      --orange: #fb923c;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: var(--bg); color: var(--text); font-family: system-ui, sans-serif; font-size: 14px; }
+
+    header {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 16px 24px;
+      display: flex; align-items: center; gap: 16px;
+    }
+    header h1 { font-size: 16px; font-weight: 600; }
+    .badge { padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+    .badge-green  { background: rgba(62,207,142,.15); color: var(--green); }
+    .badge-yellow { background: rgba(246,201,14,.15);  color: var(--yellow); }
+    .badge-red    { background: rgba(244,92,92,.15);   color: var(--red); }
+    .badge-purple { background: rgba(167,139,250,.15); color: var(--purple); }
+    .badge-blue   { background: rgba(91,141,238,.15);  color: var(--accent); }
+    .badge-muted  { background: rgba(122,127,150,.12); color: var(--muted); }
+    .badge-orange { background: rgba(251,146,60,.15);  color: var(--orange); }
+
+    main { display: grid; grid-template-columns: 320px 1fr; gap: 0; height: calc(100vh - 57px); }
+
+    /* ---- Sidebar ---- */
+    aside {
+      background: var(--surface);
+      border-right: 1px solid var(--border);
+      padding: 20px;
+      display: flex; flex-direction: column; gap: 20px;
+      overflow-y: auto;
+    }
+    aside h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin-bottom: 8px; }
+
+    .queue-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .stat-card {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+    }
+    .stat-card .value { font-size: 28px; font-weight: 700; }
+    .stat-card .label { font-size: 11px; color: var(--muted); margin-top: 2px; }
+    .stat-card.warn .value { color: var(--yellow); }
+    .stat-card.ok   .value { color: var(--green); }
+
+    form { display: flex; flex-direction: column; gap: 10px; }
+    label { font-size: 12px; color: var(--muted); display: block; margin-bottom: 3px; }
+    input, select {
+      width: 100%; padding: 8px 10px;
+      background: var(--bg); border: 1px solid var(--border);
+      color: var(--text); border-radius: 6px; font-size: 13px;
+    }
+    input:focus, select:focus { outline: 2px solid var(--accent); border-color: transparent; }
+    button {
+      padding: 9px 14px; border-radius: 6px; border: none;
+      font-size: 13px; font-weight: 600; cursor: pointer;
+      transition: opacity .15s;
+    }
+    button:hover { opacity: .85; }
+    .btn-primary { background: var(--accent); color: #fff; }
+    .btn-confirm { background: var(--purple); color: #fff; }
+    .btn-advance { background: var(--green); color: #000; }
+    .btn-fail    { background: var(--red); color: #fff; }
+    .btn-sm      { padding: 5px 10px; font-size: 12px; }
+
+    /* ---- Main panel ---- */
+    section { padding: 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 20px; }
+    section h2 { font-size: 13px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .07em; }
+
+    .toast {
+      padding: 12px 16px;
+      border-radius: 8px;
+      border-left: 4px solid;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .toast-accepted  { background: rgba(62,207,142,.08); border-color: var(--green); }
+    .toast-dup       { background: rgba(246,201,14,.08); border-color: var(--yellow); }
+    .toast-conflict  { background: rgba(244,92,92,.08);  border-color: var(--red); }
+    .toast-supervisor{ background: rgba(167,139,250,.1); border-color: var(--purple); }
+    .toast-error     { background: rgba(244,92,92,.08);  border-color: var(--red); }
+    .toast-hidden    { display: none; }
+
+    table { width: 100%; border-collapse: collapse; }
+    th {
+      text-align: left; font-size: 11px; text-transform: uppercase;
+      letter-spacing: .07em; color: var(--muted);
+      border-bottom: 1px solid var(--border);
+      padding: 8px 10px;
+    }
+    td {
+      padding: 10px 10px;
+      border-bottom: 1px solid var(--border);
+      font-size: 12px;
+      vertical-align: top;
+    }
+    tr:last-child td { border-bottom: none; }
+    .actions { display: flex; gap: 6px; flex-wrap: wrap; }
+
+    .priority-supervisor { color: var(--purple); font-weight: 700; }
+
+    #audit-log {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      max-height: 200px;
+      overflow-y: auto;
+      font-size: 11px;
+      font-family: monospace;
+      color: var(--muted);
+      line-height: 1.7;
+    }
+    #audit-log .audit-row { display: flex; gap: 12px; }
+    #audit-log .audit-ts  { color: var(--muted); flex-shrink: 0; }
+    #audit-log .audit-event { color: var(--accent); }
+    #audit-log .audit-detail { color: var(--text); }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>🤖 Acme Robotics — Command Queue</h1>
+  <span id="status-badge" class="badge badge-green">● Connected</span>
+  <div style="margin-left:auto; color:var(--muted); font-size:12px;" id="last-refresh">–</div>
+</header>
+
+<main>
+  <!-- Sidebar: stats + submit form -->
+  <aside>
+    <div>
+      <h2>Queue depth</h2>
+      <div class="queue-stats">
+        <div class="stat-card ok" id="stat-depth">
+          <div class="value" id="val-depth">0</div>
+          <div class="label">Active commands</div>
+        </div>
+        <div class="stat-card" id="stat-warn">
+          <div class="value" id="val-warn">0</div>
+          <div class="label">Queued &gt;10 s</div>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <h2>Submit route command</h2>
+      <form id="submit-form">
+        <div>
+          <label>Robot ID</label>
+          <input id="f-robot" placeholder="e.g. ROBOT-04" required />
+        </div>
+        <div>
+          <label>Route action</label>
+          <select id="f-action">
+            <option value="reroute_to_zone_A">Reroute → Zone A</option>
+            <option value="reroute_to_zone_B">Reroute → Zone B</option>
+            <option value="return_to_dock">Return to dock</option>
+            <option value="emergency_stop">Emergency stop</option>
+            <option value="resume_route">Resume route</option>
+          </select>
+        </div>
+        <div>
+          <label>Operator ID</label>
+          <input id="f-operator" placeholder="e.g. op-alice" required />
+        </div>
+        <div>
+          <label>Priority</label>
+          <select id="f-priority">
+            <option value="normal">Normal</option>
+            <option value="supervisor">⭐ Supervisor</option>
+          </select>
+        </div>
+        <button type="submit" class="btn-primary">Submit command</button>
+      </form>
+    </div>
+  </aside>
+
+  <!-- Main: feedback + queue table + audit -->
+  <section>
+    <div>
+      <h2>Last submission result</h2>
+      <div id="toast" class="toast toast-hidden"></div>
+    </div>
+
+    <div>
+      <h2>Command queue</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Robot</th>
+            <th>Action</th>
+            <th>Operator</th>
+            <th>Priority</th>
+            <th>State</th>
+            <th>Submitted</th>
+            <th>Note</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="queue-body">
+          <tr><td colspan="9" style="color:var(--muted); text-align:center; padding:24px;">Loading…</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div>
+      <h2>Audit log</h2>
+      <div id="audit-log"></div>
+    </div>
+  </section>
+</main>
+
+<script>
+  const API = '';   // same origin
+
+  // ---- State badge helpers ----
+  const STATE_BADGE = {
+    queued:                         ['badge-blue',   '⏳ Queued'],
+    processing:                     ['badge-yellow', '⚙ Processing'],
+    succeeded:                      ['badge-green',  '✓ Succeeded'],
+    failed:                         ['badge-red',    '✗ Failed'],
+    blocked_duplicate:              ['badge-muted',  '⊘ Duplicate'],
+    blocked_conflict:               ['badge-orange', '⚡ Conflict'],
+    awaiting_supervisor_confirmation:['badge-purple','⭐ Awaiting confirm'],
+  };
+  function stateBadge(state) {
+    const [cls, label] = STATE_BADGE[state] || ['badge-muted', state];
+    return `<span class="badge ${cls}">${label}</span>`;
+  }
+
+  function shortId(id) { return id ? id.slice(0, 8) + '…' : '–'; }
+  function timeAgo(iso) {
+    const diff = Math.round((Date.now() - new Date(iso + (iso.endsWith('Z') ? '' : 'Z'))) / 1000);
+    if (diff < 60) return `${diff}s ago`;
+    return `${Math.round(diff/60)}m ago`;
+  }
+
+  // ---- Toast ----
+  function showToast(status, message) {
+    const el = document.getElementById('toast');
+    const cls = {
+      accepted:                    'toast-accepted',
+      duplicate_warning:           'toast-dup',
+      conflict_detected:           'toast-conflict',
+      awaiting_supervisor_confirmation: 'toast-supervisor',
+    }[status] || 'toast-error';
+    el.className = `toast ${cls}`;
+    el.innerHTML = message;
+  }
+
+  // ---- Refresh queue ----
+  async function refreshQueue() {
+    try {
+      const [qRes, aRes] = await Promise.all([
+        fetch(`${API}/queue`),
+        fetch(`${API}/audit`),
+      ]);
+      const q = await qRes.json();
+      const audit = await aRes.json();
+      renderQueue(q);
+      renderAudit(audit);
+      document.getElementById('last-refresh').textContent = 'Updated ' + new Date().toLocaleTimeString();
+      document.getElementById('status-badge').textContent = '● Connected';
+      document.getElementById('status-badge').className = 'badge badge-green';
+    } catch {
+      document.getElementById('status-badge').textContent = '● Disconnected';
+      document.getElementById('status-badge').className = 'badge badge-red';
+    }
+  }
+
+  function renderQueue(q) {
+    document.getElementById('val-depth').textContent = q.queue_depth;
+    document.getElementById('val-warn').textContent  = q.long_queued_count;
+    const warnCard = document.getElementById('stat-warn');
+    warnCard.className = 'stat-card ' + (q.long_queued_count > 0 ? 'warn' : 'ok');
+
+    const tbody = document.getElementById('queue-body');
+    if (!q.commands.length) {
+      tbody.innerHTML = '<tr><td colspan="9" style="color:var(--muted);text-align:center;padding:24px;">Queue is empty</td></tr>';
+      return;
+    }
+    // Newest first
+    const sorted = [...q.commands].sort((a,b) => new Date(b.submitted_at) - new Date(a.submitted_at));
+    tbody.innerHTML = sorted.map(cmd => {
+      const priLabel = cmd.priority === 'supervisor'
+        ? '<span class="priority-supervisor">⭐ Supervisor</span>'
+        : '<span style="color:var(--muted)">Normal</span>';
+
+      const note = cmd.note
+        ? `<span title="${cmd.note}" style="color:var(--muted)">${cmd.note.slice(0,40)}${cmd.note.length>40?'…':''}</span>`
+        : '–';
+
+      let actions = '';
+      if (cmd.state === 'queued') {
+        actions += `<button class="btn-advance btn-sm" onclick="advance('${cmd.command_id}')">▶ Advance</button>`;
+        actions += `<button class="btn-fail btn-sm" onclick="fail('${cmd.command_id}')">✗ Fail</button>`;
+      } else if (cmd.state === 'processing') {
+        actions += `<button class="btn-advance btn-sm" onclick="advance('${cmd.command_id}')">✓ Complete</button>`;
+        actions += `<button class="btn-fail btn-sm" onclick="fail('${cmd.command_id}')">✗ Fail</button>`;
+      } else if (cmd.state === 'awaiting_supervisor_confirmation') {
+        actions += `<button class="btn-confirm btn-sm" onclick="confirmOverride('${cmd.command_id}')">⭐ Confirm override</button>`;
+      }
+
+      return `<tr>
+        <td style="font-family:monospace">${shortId(cmd.command_id)}</td>
+        <td><strong>${cmd.robot_id}</strong></td>
+        <td>${cmd.route_action}</td>
+        <td>${cmd.operator_id}</td>
+        <td>${priLabel}</td>
+        <td>${stateBadge(cmd.state)}</td>
+        <td>${timeAgo(cmd.submitted_at)}</td>
+        <td>${note}</td>
+        <td><div class="actions">${actions}</div></td>
+      </tr>`;
+    }).join('');
+  }
+
+  function renderAudit(entries) {
+    const el = document.getElementById('audit-log');
+    const rev = [...entries].reverse().slice(0, 50);
+    el.innerHTML = rev.map(e =>
+      `<div class="audit-row">
+        <span class="audit-ts">${new Date(e.timestamp).toLocaleTimeString()}</span>
+        <span class="audit-event">${e.event}</span>
+        <span style="color:var(--muted)">${shortId(e.command_id)}</span>
+        <span class="audit-detail">${e.detail}</span>
+        <span style="color:var(--muted)">— ${e.actor}</span>
+       </div>`
+    ).join('');
+  }
+
+  // ---- Actions ----
+  async function advance(id) {
+    await fetch(`${API}/commands/${id}/advance?actor=demo-ui`, { method: 'POST' });
+    refreshQueue();
+  }
+  async function fail(id) {
+    const reason = prompt('Failure reason:', 'Robot unreachable');
+    if (!reason) return;
+    await fetch(`${API}/commands/${id}/fail`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason, actor: 'demo-ui' }),
+    });
+    refreshQueue();
+  }
+  async function confirmOverride(id) {
+    const op = prompt('Confirming supervisor operator ID:', 'supervisor-1');
+    if (!op) return;
+    const res = await fetch(`${API}/commands/${id}/confirm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ confirming_operator_id: op }),
+    });
+    const data = await res.json();
+    showToast(data.status === 'confirmed' ? 'accepted' : 'error',
+              data.message || JSON.stringify(data));
+    refreshQueue();
+  }
+
+  // ---- Submit form ----
+  document.getElementById('submit-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const body = {
+      robot_id:     document.getElementById('f-robot').value.trim(),
+      route_action: document.getElementById('f-action').value,
+      operator_id:  document.getElementById('f-operator').value.trim(),
+      priority:     document.getElementById('f-priority').value,
+    };
+    try {
+      const res = await fetch(`${API}/commands`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json();
+      showToast(data.status, data.message || JSON.stringify(data));
+      refreshQueue();
+    } catch (err) {
+      showToast('error', 'Network error: ' + err.message);
+    }
+  });
+
+  // ---- Poll ----
+  refreshQueue();
+  setInterval(refreshQueue, 3000);
+</script>
+</body>
+</html>
